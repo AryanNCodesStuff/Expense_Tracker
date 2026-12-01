@@ -10,7 +10,6 @@ from google.oauth2.service_account import Credentials
 import os  # File and folder handling
 from datetime import datetime  # Date formatting
 from googleapiclient.discovery import build
-from google.oauth2.service_account import Credentials
 from googleapiclient.http import MediaIoBaseDownload
 
 """
@@ -89,11 +88,16 @@ def OCR(image_path):                                                #OCR
     for i in lines:
         if i=='': 
             lines.pop(lines.index(i))
-    print(lines)
-    print()
+    s=str(lines[9]).split(sep='|')
+    lines.pop(9)
+    lines.extend(s)
+    lines[9]=str.strip(lines[9])
+    lines[10]=str.strip(lines[10])
+    # print(lines)
+    # print()
     amount=lines[3][1:]
-    print("Amount: ", amount)
-    data=lines[2]
+    print("Amount: ",amount)
+    data=lines[6]
     try:
         code, detail = data.split("0", 1)
     except ValueError:
@@ -105,11 +109,12 @@ def OCR(image_path):                                                #OCR
     print("Details:", detail)
 
     def extract_date(lines,index=8):
-        x=lines[index][:16]
+        x=lines[index]
         x=x.split()
         x=''.join(x)
+        x=x+f" {datetime.now().year}"
         try:
-            date = datetime.strptime(x, "%d%b%Y,%I:%M%p")
+            date = datetime.strptime(x, "%d%b,%I:%M%p %Y")
         except:
             return extract_date(lines,index+1)
         else:
