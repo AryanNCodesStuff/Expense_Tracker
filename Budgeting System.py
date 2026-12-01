@@ -2,7 +2,7 @@
 Import all modules
 Agent Email:expensetrackerancs@expense-tracker-513307.iam.gserviceaccount.com
 """
-from PIL import Image # Image processing
+from PIL import Image,ImageOps # Image processing
 import pytesseract # OCR (extract text from images)
 pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 import gspread  # Google Sheets integration
@@ -11,7 +11,7 @@ import os  # File and folder handling
 from datetime import datetime  # Date formatting
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
-
+import re
 """
 Sheets and Drive Connection
 """
@@ -79,49 +79,71 @@ def download_file(file_id, file_name, mime_type):
             status, done = downloader.next_chunk()
     return file_path
 
+def read_chip(img):
+    g = img.convert("L")
+    d = pytesseract.image_to_data(g, output_type=pytesseract.Output.DICT)
+    idx = next((i for i, w in enumerate(d["text"]) if w.strip().lower().startswith("paid")), None)
+    if idx is None:
+        return ""
+    h = d["height"][idx]
+    top = d["top"][idx] + h + int(h*0.8)
 
-def OCR(image_path):                                                #OCR
-    image_path = image_path # Path to your screenshot
+    band = g.crop((g.width//4, top, g.width*3//4, top + int(h * 3)))
+    band = band.resize((band.width * 4, band.height * 4), Image.LANCZOS)
+    band = band.point(lambda p: 255 if p > 160 else 0)
+    band = ImageOps.expand(band, border=30, fill=255)
+    band.save("debug_chip.png")
+    t = pytesseract.image_to_string(
+        band, config="--psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ_"
+    ).strip().upper()
+
+    print("chip raw:", repr(t))
+    t = re.sub(r"[^A-Z]", "", t)
+    if t != "FROM" and re.fullmatch(r"[A-Z]{2,4}", t):
+        return t[0]+"_"+t[1:]
+    return ""
+
+def extract_date(x):
+    x=''.join(x.split())
+    x=x+f" {datetime.now().year}"
+    print(x)
+    date = datetime.strptime(x, "%d%b,%I:%M%p %Y")
+
+    if(date>datetime.now()):
+        date=date.replace(year=year-1)
+    print(date)
+    return date.strftime("%d-%m-%Y")
+
+
+def OCR(image_path,chip=""):                                                #OCR
     img = Image.open(image_path)    # Open the image
     transaction_data = pytesseract.image_to_string(img) # Extract text
-    lines=transaction_data.strip().splitlines()
-    for i in lines:
-        if i=='': 
-            lines.pop(lines.index(i))
-    s=str(lines[9]).split(sep='|')
-    lines.pop(9)
-    lines.extend(s)
-    lines[9]=str.strip(lines[9])
-    lines[10]=str.strip(lines[10])
-    # print(lines)
-    # print()
-    amount=lines[3][1:]
+
+    lines = [l.strip() for l in transaction_data.splitlines() if l.strip()]
+    print(lines)
+    print()
+
+    merchant = lines[1]
+    upiid = lines[2]
+    amount = float(re.sub(r"[^\d.]", "", lines[3]))
+    date_line = next((l for l in lines if re.search(r"ref\s*no", l, re.I)), None)
+    if date_line is None:
+        raise ValueError("No date/ref line found")
+    
     print("Amount: ",amount)
-    data=lines[6]
+    print("chip: ",chip)
     try:
-        code, detail = data.split("0", 1)
+        code, detail = chip.split("_")
     except ValueError:
         try:
-            code, detail = data.split("O", 1)
+            code, detail = chip.split("-")
         except ValueError:
-            code, detail = "_", data
+            code, detail = "--", chip
     print("Code:", code)
     print("Details:", detail)
-
-    def extract_date(lines,index=8):
-        x=lines[index]
-        x=x.split()
-        x=''.join(x)
-        x=x+f" {datetime.now().year}"
-        try:
-            date = datetime.strptime(x, "%d%b,%I:%M%p %Y")
-        except:
-            return extract_date(lines,index+1)
-        else:
-            formatted_date = date.strftime("%d-%m-%Y")
-            return formatted_date
-    print(extract_date(lines))
-    return (extract_date(lines),amount,code,detail) 
+    date = extract_date(re.split(r"[|Il]?\s*ref", date_line, flags=re.I)[0].strip(" |"))
+    print(date)
+    return (date,amount,code,detail,merchant,upiid) 
 
 def add_transaction(inp):
     # Find the last filled row in column A (Date)
@@ -129,7 +151,7 @@ def add_transaction(inp):
     last_row = len(dates)
     # Insert the transaction in the next row
     worksheet.update(
-        range_name=f"A{last_row + 1}:D{last_row + 1}",
+        range_name=f"A{last_row + 1}:F{last_row + 1}",
         values=[inp]
     )
 
@@ -154,10 +176,26 @@ def Process_Transaction():
         try:
             print("\nProcessing:", file["name"])
             imgpath = download_file(file["id"], file["name"], file["mimeType"])
-            inp = OCR(imgpath)
+            chip = read_chip(Image.open(imgpath))
+            inp = OCR(imgpath,chip)
             add_transaction(inp)
             move_to_processed(file["id"])
         except Exception as e:
             print("Error processing", file["name"], ":", e)
             print("Leaving file in Pending folder.")
+
+def manual_log():
+    print("*"*21)
+    print("  Manual Input Mode")
+    print("*"*21)
+    print()
+    date = datetime.strptime(input("Enter date as dd-mm-yyy: "),"%d%m%Y")
+    date=date.strftime("%d-%m-%Y")
+    amount = input("Enter amount: ")
+    code = input("Enter transaction category: ")
+    detail = input("Enter transaction description: ")
+    merchant = input("Enter receiver's name: ")
+    upiid = input("Enter receiver's UPI ID: ")
+    return (date,amount,code,detail,merchant,upiid)
+
 Process_Transaction()
