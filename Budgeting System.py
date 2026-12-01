@@ -11,24 +11,23 @@ import os  # File and folder handling
 from datetime import datetime  # Date formatting
 from googleapiclient.discovery import build
 from google.oauth2.service_account import Credentials
-import os
 from googleapiclient.http import MediaIoBaseDownload
 
 """
 Sheets and Drive Connection
 """
-sheet_url = "https://docs.google.com/spreadsheets/d/1BKfITC0J0NKeiDhHC_C3AUpexOgrC7YZ-asnnT8YG5o/edit?usp=sharing"
+sheet_url = "https://docs.google.com/spreadsheets/d/1y-wedJigA8WaK_w1XhuKeJgbLkPL404CeCfrU2WXHUY/edit?usp=sharing"
 spreadsheet_id = sheet_url.split("/d/")[1].split("/")[0]
-gc = gspread.service_account(filename="credentials.json")   # Authenticate with your service account
+gc = gspread.service_account(filename="ExpenseTrackerAryan\\Expense_Tracker\\credentials.json")   # Authenticate with your service account
 gc.http_client.set_timeout(60)
 spreadsheet = gc.open_by_url(sheet_url)     # Open your existing spreadsheet
-worksheet = spreadsheet.worksheet("November 2026")      # Select your worksheet tab
+worksheet = spreadsheet.worksheet("Sheet1")      # Select your worksheet tab
 print("Connected to Google Sheets successfully!")       #Testing Connection
 print("Spreadsheet:", spreadsheet.title)
 print("Worksheet:", worksheet.title)
 
 SCOPES = ["https://www.googleapis.com/auth/drive"]      # Google Drive API permission
-credentials = Credentials.from_service_account_file("credentials.json",scopes=SCOPES)   # Authenticate
+credentials = Credentials.from_service_account_file("ExpenseTrackerAryan\\Expense_Tracker\\credentials.json",scopes=SCOPES)   # Authenticate
 drive_service = build("drive","v3",credentials=credentials)     # Connect to Google Drive
 print("Connected to Google Drive successfully!")
 
@@ -37,8 +36,8 @@ def read_records():                         # Read all existing records
     return data
 
 # Folder IDs from Google Drive
-pending_folder_id = "1sZKQ0aRT0GyOdzYxdxbhF6EGJYE-a3wk"
-processed_folder_id = "1yVM5yVUGju8mZgI-iOPZhynQ9F7J-dWg"
+pending_folder_id = "1ZCfpq1U2kI8pNL7kaBIIzN42_KU9VBON"
+processed_folder_id = "1k_oyEomGkN45ul4SO4cALNiFLmvs2g-r"
 
 def get_files(folder_id):
     results = drive_service.files().list(
@@ -47,7 +46,7 @@ def get_files(folder_id):
     ).execute()
 
     return results.get("files", [])
-
+'''
 def download_file(file_id, file_name):
     if not file_name.lower().endswith((".png", ".jpg", ".jpeg")):
         raise ValueError("Unsupported image format")
@@ -62,18 +61,37 @@ def download_file(file_id, file_name):
         if status:
             print(f"Download progress: {int(status.progress() * 100)}%")
     return file_path
+'''
+
+EXT = {"image/png": ".png", "image/jpeg": ".jpg"}
+
+def download_file(file_id, file_name, mime_type):
+    if mime_type not in EXT:
+        raise ValueError(f"Unsupported image format: {mime_type}")
+    if not file_name.lower().endswith((".png", ".jpg", ".jpeg")):
+        file_name += EXT[mime_type]
+    request = drive_service.files().get_media(fileId=file_id)
+    file_path = os.path.join("Downloaded", file_name)
+    os.makedirs("Downloaded", exist_ok=True)
+    with open(file_path, "wb") as f:
+        downloader = MediaIoBaseDownload(f, request)
+        done = False
+        while not done:
+            status, done = downloader.next_chunk()
+    return file_path
+
 
 def OCR(image_path):                                                #OCR
     image_path = image_path # Path to your screenshot
     img = Image.open(image_path)    # Open the image
     transaction_data = pytesseract.image_to_string(img) # Extract text
     lines=transaction_data.strip().splitlines()
-    print(lines)
     for i in lines:
         if i=='': 
             lines.pop(lines.index(i))
     print(lines)
-    amount=lines[1][1:]
+    print()
+    amount=lines[3][1:]
     print("Amount: ", amount)
     data=lines[2]
     try:
@@ -86,8 +104,8 @@ def OCR(image_path):                                                #OCR
     print("Code:", code)
     print("Details:", detail)
 
-    def extract_date(lines,index=4):
-        x=lines[index]
+    def extract_date(lines,index=8):
+        x=lines[index][:16]
         x=x.split()
         x=''.join(x)
         try:
@@ -130,7 +148,7 @@ def Process_Transaction():
             continue
         try:
             print("\nProcessing:", file["name"])
-            imgpath = download_file(file["id"], file["name"])
+            imgpath = download_file(file["id"], file["name"], file["mimeType"])
             inp = OCR(imgpath)
             add_transaction(inp)
             move_to_processed(file["id"])
