@@ -12,12 +12,17 @@ from datetime import datetime  # Date formatting
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 import re
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CREDS = os.path.join(BASE_DIR,"credentials.json")
+DOWNLOAD_DIR = os.path.join(BASE_DIR,"Downloaded")
+
 """
 Sheets and Drive Connection
 """
 sheet_url = "https://docs.google.com/spreadsheets/d/1y-wedJigA8WaK_w1XhuKeJgbLkPL404CeCfrU2WXHUY/edit?usp=sharing"
 spreadsheet_id = sheet_url.split("/d/")[1].split("/")[0]
-gc = gspread.service_account(filename="ExpenseTrackerAryan\\Expense_Tracker\\credentials.json")   # Authenticate with your service account
+gc = gspread.service_account(filename=CREDS)   # Authenticate with your service account
 gc.http_client.set_timeout(60)
 spreadsheet = gc.open_by_url(sheet_url)     # Open your existing spreadsheet
 worksheet = spreadsheet.worksheet("Sheet1")      # Select your worksheet tab
@@ -26,7 +31,8 @@ print("Spreadsheet:", spreadsheet.title)
 print("Worksheet:", worksheet.title)
 
 SCOPES = ["https://www.googleapis.com/auth/drive"]      # Google Drive API permission
-credentials = Credentials.from_service_account_file("ExpenseTrackerAryan\\Expense_Tracker\\credentials.json",scopes=SCOPES)   # Authenticate
+
+credentials = Credentials.from_service_account_file(CREDS,scopes=SCOPES)   # Authenticate
 drive_service = build("drive","v3",credentials=credentials)     # Connect to Google Drive
 print("Connected to Google Drive successfully!")
 
@@ -45,22 +51,6 @@ def get_files(folder_id):
     ).execute()
 
     return results.get("files", [])
-'''
-def download_file(file_id, file_name):
-    if not file_name.lower().endswith((".png", ".jpg", ".jpeg")):
-        raise ValueError("Unsupported image format")
-    request = drive_service.files().get_media(fileId=file_id)
-    file_path = os.path.join("Downloaded", file_name)
-    os.makedirs("Downloaded", exist_ok=True)
-    with open(file_path, "wb") as f:
-        downloader = MediaIoBaseDownload(f, request)
-        done = False
-        while not done:
-            status, done = downloader.next_chunk()
-        if status:
-            print(f"Download progress: {int(status.progress() * 100)}%")
-    return file_path
-'''
 
 EXT = {"image/png": ".png", "image/jpeg": ".jpg"}
 
@@ -70,13 +60,14 @@ def download_file(file_id, file_name, mime_type):
     if not file_name.lower().endswith((".png", ".jpg", ".jpeg")):
         file_name += EXT[mime_type]
     request = drive_service.files().get_media(fileId=file_id)
-    file_path = os.path.join("Downloaded", file_name)
-    os.makedirs("Downloaded", exist_ok=True)
+    file_path = os.path.join(DOWNLOAD_DIR, file_name)
+    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
     with open(file_path, "wb") as f:
         downloader = MediaIoBaseDownload(f, request)
         done = False
         while not done:
-            status, done = downloader.next_chunk()
+            # status, done = downloader.next_chunk()
+            _, done = downloader.next_chunk()
     return file_path
 
 def read_chip(img):
@@ -94,13 +85,13 @@ def read_chip(img):
     band = ImageOps.expand(band, border=30, fill=255)
     band.save("debug_chip.png")
     t = pytesseract.image_to_string(
-        band, config="--psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ_"
-    ).strip().upper()
+        band, config="--psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_"
+    ).strip()
 
     print("chip raw:", repr(t))
-    t = re.sub(r"[^A-Z]", "", t)
-    if t != "FROM" and re.fullmatch(r"[A-Z]{2,4}", t):
-        return t[0]+"_"+t[1:]
+    t = re.sub(r"[^A-Za-z]", "", t)
+    if t.lower() != "from" and re.fullmatch(r"[A-Za-z]{2,20}", t):
+        return t[0].upper()+"_"+t[1:]
     return ""
 
 def extract_date(x):
@@ -113,7 +104,6 @@ def extract_date(x):
         date=date.replace(year=year-1)
     print(date)
     return date.strftime("%d-%m-%Y")
-
 
 def OCR(image_path,chip=""):                                                #OCR
     img = Image.open(image_path)    # Open the image
@@ -150,11 +140,13 @@ def add_transaction(inp):
     dates = worksheet.col_values(1)
     last_row = len(dates)
     # Insert the transaction in the next row
-    worksheet.update(
-        range_name=f"A{last_row + 1}:F{last_row + 1}",
-        values=[inp]
+    worksheet.batch_update(
+        [
+            {"range" : f"A{last_row+1}:D{last_row+1}", "values":[list(inp[:4])]},
+            {"range":f"F{last_row+1}:G{last_row+1}","values":[list(inp[4:6])]},
+        ],
+        value_input_option = "USER_ENTERED"
     )
-
 def move_to_processed(file_id):
     drive_service.files().update(
         fileId=file_id,
