@@ -25,7 +25,7 @@ spreadsheet_id = sheet_url.split("/d/")[1].split("/")[0]
 gc = gspread.service_account(filename=CREDS)   # Authenticate with your service account
 gc.http_client.set_timeout(60)
 spreadsheet = gc.open_by_url(sheet_url)     # Open your existing spreadsheet
-worksheet = spreadsheet.worksheet("Sheet1")      # Select your worksheet tab
+worksheet = spreadsheet.worksheet("December")      # Select your worksheet tab
 print("Connected to Google Sheets successfully!")       #Testing Connection
 print("Spreadsheet:", spreadsheet.title)
 print("Worksheet:", worksheet.title)
@@ -147,6 +147,7 @@ def add_transaction(inp):
         ],
         value_input_option = "USER_ENTERED"
     )
+
 def move_to_processed(file_id):
     drive_service.files().update(
         fileId=file_id,
